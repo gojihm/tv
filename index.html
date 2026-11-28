@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d14">
+<title>TV Remote</title>
+<!--
+  Phone remote for the IPTV Player TV app.
+  Type or speak a search here; it appears on the TV.
+
+  How it talks to the TV: through ntfy.sh, an open-source publish/subscribe
+  relay (https://ntfy.sh, self-hostable). The channel name comes from the
+  6-character code shown on the TV. The code travels in the #fragment of the
+  link, which browsers never send to the web server hosting this page.
+  Only search text is sent. No tracking, no external scripts.
+-->
+<style>
+  :root {
+    --bg: #0b0d14; --panel: #161a26; --panel-2: #1f2433; --text: #eef0f7; --muted: #8d93a8;
+    --accent: #4f8cff; --green: #2ecc71; --red: #ff5a5a; --gold: #ffd34d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { background: var(--bg); color: var(--text); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    min-height: 100vh; min-height: 100dvh;
+    padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    max-width: 560px; margin: 0 auto;
+  }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+  .brand { font-size: 22px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+  .brand i { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--accent); font-style: normal; font-size: 15px; }
+  .status { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .status::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .status.on { color: var(--green); }
+  .status.on::before { background: var(--green); }
+  .status.wait::before { background: var(--gold); }
+  .hidden { display: none !important; }
+  h1 { font-size: 26px; margin-bottom: 8px; }
+  p.lead { color: var(--muted); font-size: 16px; line-height: 1.45; margin-bottom: 22px; }
+
+  /* code entry */
+  .code-input {
+    width: 100%; font-size: 34px; font-weight: 800; letter-spacing: 10px; text-align: center; text-transform: uppercase;
+    background: var(--panel); color: var(--text); border: 2px solid var(--panel-2); border-radius: 16px; padding: 16px 10px;
+  }
+  .code-input:focus { outline: none; border-color: var(--accent); }
+
+  /* search */
+  .search { display: flex; gap: 10px; }
+  .search input {
+    flex: 1; min-width: 0; font-size: 20px; background: var(--panel); color: var(--text);
+    border: 2px solid var(--panel-2); border-radius: 16px; padding: 16px;
+  }
+  .search input:focus { outline: none; border-color: var(--accent); }
+  button {
+    font: inherit; border: 0; border-radius: 16px; cursor: pointer; color: #fff; background: var(--accent);
+    font-weight: 700; font-size: 18px; padding: 0 20px; min-height: 58px;
+  }
+  button.secondary { background: var(--panel-2); color: var(--text); }
+  button:active { transform: scale(0.97); }
+  .wide { width: 100%; margin-top: 14px; }
+
+  .mic-wrap { display: grid; place-items: center; margin: 34px 0 10px; }
+  .mic {
+    width: 132px; height: 132px; border-radius: 50%; padding: 0; display: grid; place-items: center;
+    background: radial-gradient(circle at 30% 30%, #6aa0ff, #2b4fd6); box-shadow: 0 16px 40px rgba(43,79,214,0.45);
+  }
+  .mic svg { width: 54px; height: 54px; }
+  .mic.listening { background: radial-gradient(circle at 30% 30%, #ff8080, #d62b2b); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 18px rgba(255,90,90,0.18), 0 16px 40px rgba(214,43,43,0.45); } }
+  .mic-label { text-align: center; color: var(--muted); font-size: 15px; margin-top: 14px; min-height: 22px; }
+  .heard { text-align: center; font-size: 20px; font-weight: 700; min-height: 28px; margin-top: 6px; }
+  .langs { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+  .chip { font-size: 14px; padding: 8px 14px; border-radius: 30px; background: var(--panel); color: var(--muted); border: 1px solid var(--panel-2); min-height: 0; font-weight: 600; }
+  .chip.on { background: var(--text); color: var(--bg); }
+
+  .feedback { margin-top: 18px; padding: 14px 16px; border-radius: 14px; background: var(--panel); font-size: 15px; color: var(--muted); min-height: 50px; }
+  .feedback b { color: var(--text); }
+  .feedback.ok { color: var(--green); }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--muted); margin: 26px 0 10px; }
+  .recent { display: flex; flex-wrap: wrap; gap: 8px; }
+  .recent button { font-size: 15px; font-weight: 600; min-height: 40px; padding: 8px 14px; border-radius: 30px; background: var(--panel); color: var(--text); }
+  footer { margin-top: 30px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  footer a { color: var(--muted); }
+  .linkish { background: none; color: var(--muted); font-size: 14px; padding: 0; min-height: 0; text-decoration: underline; font-weight: 500; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><i>▶</i> TV Remote</div>
+    <div id="status" class="status">Not connected</div>
+  </header>
+
+  <!-- Step 1: code from the TV -->
+  <section id="pair">
+    <h1>Connect to your TV</h1>
+    <p class="lead">On the TV, open <b>Search</b>. Enter the 6-character code shown under the QR code.</p>
+    <input id="code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="······">
+    <button id="pairBtn" class="wide">Connect</button>
+  </section>
+
+  <!-- Step 2: search by typing or voice -->
+  <section id="remote" class="hidden">
+    <form id="form" class="search" autocomplete="off">
+      <input id="q" type="search" enterkeyhint="search" placeholder="Search movies & series" aria-label="Search">
+      <button type="submit">Send</button>
+    </form>
+
+    <div id="micWrap" class="mic-wrap">
+      <button id="mic" class="mic" aria-label="Search by voice">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/></svg>
+      </button>
+      <div id="micLabel" class="mic-label">Tap and speak</div>
+      <div id="heard" class="heard"></div>
+      <div class="langs" id="langs"></div>
+    </div>
+    <p id="noVoice" class="lead hidden" style="text-align:center;margin-top:22px">Voice isn't available in this browser — tap the search box and use your keyboard's 🎤 dictation key instead.</p>
+
+    <div id="feedback" class="feedback">Type or speak — results show up on the TV.</div>
+
+    <h2 id="recentTitle" class="hidden">Recent</h2>
+    <div id="recent" class="recent"></div>
+
+    <footer>
+      Connected with code <b id="codeShow"></b> · <button id="unpair" class="linkish">use another code</button><br>
+      Relay: <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy.sh</a> (open source). Only your search text is sent.
+    </footer>
+  </section>
+
+<script>
+(function () {
+  'use strict';
+  var RELAY = 'https://ntfy.sh';
+  var ALPHABET = /^[23456789abcdefghjkmnpqrstuvwxyz]{6}$/;
+  var $ = function (id) { return document.getElementById(id); };
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+
+  var code = '', es = null, lastSent = '', sendTimer = null, lastSendAt = 0, tvSeen = 0;
+
+  function topic() { return 'iptv-rmt-' + code; }
+  function setStatus(text, cls) { var s = $('status'); s.textContent = text; s.className = 'status' + (cls ? ' ' + cls : ''); }
+  function feedback(html, ok) { var f = $('feedback'); f.innerHTML = html; f.className = 'feedback' + (ok ? ' ok' : ''); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  // ─── Pairing ────────────────────────────────────────────────
+  function readCode() {
+    var m = location.hash.match(/c=([a-z0-9]{6})/i);
+    if (m) { history.replaceState(null, '', location.pathname); return m[1].toLowerCase(); }
+    return store.get('code', '');
+  }
+
+  function pair(c) {
+    c = (c || '').trim().toLowerCase();
+    if (!ALPHABET.test(c)) { $('code').focus(); $('code').style.borderColor = 'var(--red)'; return; }
+    code = c;
+    store.set('code', c);
+    $('pair').classList.add('hidden');
+    $('remote').classList.remove('hidden');
+    $('codeShow').textContent = c.toUpperCase();
+    listen();
+    send({ t: 'hello' });
+    setStatus('Connecting…', 'wait');
+    setTimeout(function () { if (!tvSeen) setStatus('TV not answering', ''); }, 6000);
+  }
+
+  function unpair() {
+    if (es) es.close();
+    store.set('code', '');
+    code = ''; tvSeen = 0;
+    $('remote').classList.add('hidden');
+    $('pair').classList.remove('hidden');
+    setStatus('Not connected');
+    $('code').value = '';
+    $('code').focus();
+  }
+
+  // ─── Relay ──────────────────────────────────────────────────
+  function listen() {
+    if (es) es.close();
+    if (!('EventSource' in window)) return;
+    es = new EventSource(RELAY + '/' + topic() + '/sse');
+    es.onmessage = function (e) {
+      var m;
+      try { m = JSON.parse(JSON.parse(e.data).message); } catch (x) { return; }
+      if (!m || m.from !== 'tv') return;
+      tvSeen = Date.now();
+      setStatus('Connected to TV', 'on');
+      if (m.t === 'ack' && m.q === lastSent) {
+        if (m.n > 0) feedback('✓ TV shows <b>' + m.n + (m.n >= 150 ? '+' : '') + '</b> result' + (m.n === 1 ? '' : 's') + ' for <b>' + esc(m.q) + '</b>', true);
+        else if (m.n === 0) feedback('No results on the TV for <b>' + esc(m.q) + '</b> — try other words.');
+        else feedback('✓ The TV got <b>' + esc(m.q) + '</b>', true);
+      }
+    };
+  }
+
+  function send(msg) {
+    msg.v = 1; msg.from = 'phone';
+    lastSendAt = Date.now();
+    return fetch(RELAY + '/' + topic(), { method: 'POST', body: JSON.stringify(msg) })
+      .then(function (r) {
+        if (r.status === 429) feedback('Too many messages for now — wait a minute and try again.');
+        else if (!r.ok) feedback('Couldn\'t reach the relay (' + r.status + ').');
+      })
+      .catch(function () { feedback('No connection — check your phone\'s internet.'); });
+  }
+
+  /** go=true: the viewer finished (Send / Enter / voice) → TV jumps to the results */
+  function sendQuery(q, go) {
+    q = (q || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+    if (!q || (q === lastSent && !go)) return;
+    lastSent = q;
+    feedback('Sending <b>' + esc(q) + '</b>…');
+    send({ t: 'q', q: q, go: !!go });
+    if (go) remember(q);
+  }
+
+  // Live typing: send after a short pause (the relay allows ~1 message / 5 s after a burst)
+  function typed() {
+    clearTimeout(sendTimer);
+    var q = $('q').value;
+    var wait = Math.max(900, 1500 - (Date.now() - lastSendAt));
+    sendTimer = setTimeout(function () { sendQuery(q, false); }, wait);
+  }
+
+  // ─── Recent searches ────────────────────────────────────────
+  function remember(q) {
+    var r = store.get('recent', []).filter(function (x) { return x.toLowerCase() !== q.toLowerCase(); });
+    r.unshift(q);
+    store.set('recent', r.slice(0, 8));
+    drawRecent();
+  }
+  function drawRecent() {
+    var r = store.get('recent', []), box = $('recent');
+    box.innerHTML = '';
+    $('recentTitle').classList.toggle('hidden', !r.length);
+    r.forEach(function (q) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = q;
+      b.onclick = function () { $('q').value = q; sendQuery(q, true); };
+      box.appendChild(b);
+    });
+  }
+
+  // ─── Voice (the phone browser's own speech recognition) ─────
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var LANGS = [['es-MX', 'Español'], ['en-US', 'English'], ['pt-BR', 'Português']];
+  var lang = store.get('lang', (navigator.language || 'es').toLowerCase().indexOf('en') === 0 ? 'en-US' : 'es-MX');
+  var rec = null, listening = false;
+
+  function drawLangs() {
+    var box = $('langs');
+    box.innerHTML = '';
+    LANGS.forEach(function (l) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (l[0] === lang ? ' on' : '');
+      b.textContent = l[1];
+      b.onclick = function () { lang = l[0]; store.set('lang', lang); drawLangs(); };
+      box.appendChild(b);
+    });
+  }
+
+  function startVoice() {
+    if (listening) { rec && rec.stop(); return; }
+    rec = new SR();
+    rec.lang = lang;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    rec.continuous = false;
+    var finalText = '';
+    rec.onstart = function () { listening = true; $('mic').classList.add('listening'); $('micLabel').textContent = 'Listening… speak now'; $('heard').textContent = ''; };
+    rec.onresult = function (e) {
+      var interim = '';
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+        else interim += e.results[i][0].transcript;
+      }
+      $('heard').textContent = (finalText + interim).trim();
+    };
+    rec.onerror = function (e) {
+      var msg = { 'not-allowed': 'Allow the microphone for this page to use voice.', 'no-speech': 'Didn\'t hear anything — try again.', 'network': 'Voice needs an internet connection.' }[e.error];
+      $('micLabel').textContent = msg || ('Voice error: ' + e.error);
+    };
+    rec.onend = function () {
+      listening = false;
+      $('mic').classList.remove('listening');
+      var t = finalText.trim() || $('heard').textContent.trim();
+      if (t) {
+        $('q').value = t;
+        $('micLabel').textContent = 'Tap and speak';
+        sendQuery(t, true);
+      } else if ($('micLabel').textContent.indexOf('Listening') === 0) {
+        $('micLabel').textContent = 'Tap and speak';
+      }
+    };
+    try { rec.start(); } catch (e) { $('micLabel').textContent = 'Couldn\'t start the microphone.'; }
+  }
+
+  // ─── Wire up ────────────────────────────────────────────────
+  $('pairBtn').onclick = function () { pair($('code').value); };
+  $('code').addEventListener('keydown', function (e) { if (e.key === 'Enter') pair($('code').value); });
+  $('code').addEventListener('input', function () { this.style.borderColor = ''; if (this.value.length === 6) pair(this.value); });
+  $('unpair').onclick = unpair;
+  $('form').onsubmit = function (e) { e.preventDefault(); clearTimeout(sendTimer); sendQuery($('q').value, true); $('q').blur(); };
+  $('q').addEventListener('input', typed);
+
+  if (SR) { drawLangs(); $('mic').onclick = startVoice; }
+  else { $('micWrap').classList.add('hidden'); $('noVoice').classList.remove('hidden'); }
+  drawRecent();
+
+  var c = readCode();
+  if (c) pair(c); else $('code').focus();
+
+  // Coming back to the page (phone unlocked) → say hello again so the TV knows we're here
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && code) { listen(); send({ t: 'hello' }); }
+  });
+})();
+</script>
+</body>
+</html>
