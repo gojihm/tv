@@ -10,9 +10,11 @@
 
   How it talks to the TV: through a public MQTT broker (open-source EMQX /
   HiveMQ servers) over a secure WebSocket, using Eclipse Paho (paho-mqtt.min.js)
-  and relay.js (identical to the TV app's js/relay.js). The topic comes from
-  the 6-character code shown on the TV; the code travels in the #fragment of
-  the link, which browsers never send to the web server hosting this page.
+  and relay.js (identical to the TV app's js/relay.js). Everything is derived
+  from the 16-character code shown on the TV: the topic is a one-way hash of it
+  and every message is encrypted and signed with it, so the public broker sees
+  nothing useful. The code travels in the #fragment of the link, which browsers
+  never send to the web server hosting this page.
   No tracking, no other external scripts.
 
   Edit in gojihm/tuiptv (phone/) — published automatically to gojihm/tv.
@@ -53,7 +55,7 @@
 
   /* pairing */
   .code-input {
-    width: 100%; font-size: 34px; font-weight: 800; letter-spacing: 10px; text-align: center; text-transform: uppercase;
+    width: 100%; font-size: 22px; font-weight: 800; letter-spacing: 2px; text-align: center; text-transform: uppercase;
     background: var(--panel); color: var(--text); border: 2px solid var(--panel-2); border-radius: 16px; padding: 16px 10px;
   }
   .code-input:focus { outline: none; border-color: var(--accent); }
@@ -147,8 +149,8 @@
   <!-- Step 1: code from the TV -->
   <section id="pair">
     <h1>Connect to your TV</h1>
-    <p class="lead">On the TV, open <b>Search</b> (BLUE button, or 🔍 at the top). Scan the QR code, or enter the 6-character code shown under it.</p>
-    <input id="code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="······">
+    <p class="lead">On the TV, open <b>Search</b> (BLUE button, or 🔍 at the top). Scan the QR code, or type the 16-character code shown under it (dashes are optional).</p>
+    <input id="code" class="code-input" maxlength="19" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="XXXX-XXXX-XXXX-XXXX">
     <button id="pairBtn" class="wide">Connect</button>
   </section>
 
@@ -232,7 +234,7 @@
 
     <footer>
       Connected with code <b id="codeShow"></b> · <button id="unpair" class="linkish" type="button">use another code</button><br>
-      Relay: public MQTT broker (open-source EMQX / HiveMQ). Passwords and the TV's PIN can only be entered with the TV remote.
+      Relay: public MQTT broker (open-source EMQX / HiveMQ) — messages are encrypted and signed with your code. Passwords and the TV's PIN can only be entered with the TV remote.
     </footer>
   </section>
 
@@ -246,7 +248,9 @@
     { host: 'broker.emqx.io',    port: 8084, path: '/mqtt' },
     { host: 'broker.hivemq.com', port: 8884, path: '/mqtt' }
   ];
-  var ALPHABET = /^[23456789abcdefghjkmnpqrstuvwxyz]{6}$/;
+  var ALPHABET = /^[23456789abcdefghjkmnpqrstuvwxyz]{16}$/;
+  function cleanCode(c) { return String(c || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function showCode(c) { return c.toUpperCase().match(/.{1,4}/g).join('-'); }
   var $ = function (id) { return document.getElementById(id); };
   var store = {
     get: function (k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -264,19 +268,20 @@
 
   // ─── Pairing ────────────────────────────────────────────────
   function readCode() {
-    var m = location.hash.match(/c=([a-z0-9]{6})/i);
+    var m = location.hash.match(/c=([a-z0-9]{16})/i);
     if (m) { history.replaceState(null, '', location.pathname); return m[1].toLowerCase(); }
-    return store.get('code', '');
+    var saved = store.get('code', '');
+    return ALPHABET.test(saved) ? saved : '';                 // old 6-character codes no longer work
   }
 
   function pair(c) {
-    c = (c || '').trim().toLowerCase();
+    c = cleanCode(c);
     if (!ALPHABET.test(c)) { $('code').focus(); $('code').style.borderColor = 'var(--red)'; return; }
     code = c;
     store.set('code', c);
     $('pair').classList.add('hidden');
     $('app').classList.remove('hidden');
-    $('codeShow').textContent = c.toUpperCase();
+    $('codeShow').textContent = showCode(c);
     connect();
   }
 
@@ -298,7 +303,7 @@
     tvSeen = 0;
     setStatus('Connecting…', 'wait');
     relay = new Relay({
-      brokers: BROKERS, topic: 'tuiptv/remote/' + code, me: 'phone',
+      brokers: BROKERS, code: code, me: 'phone',
       onStatus: function (st) {
         if (st === 'connected') { relay.send({ t: 'hello' }); setStatus(tvSeen ? 'Connected to TV' : 'Waiting for the TV…', tvSeen ? 'on' : 'wait'); }
         else if (st === 'reconnecting') setStatus('Reconnecting…', 'wait');
@@ -458,7 +463,7 @@
   // ─── Wire up ────────────────────────────────────────────────
   $('pairBtn').onclick = function () { pair($('code').value); };
   $('code').addEventListener('keydown', function (e) { if (e.key === 'Enter') pair($('code').value); });
-  $('code').addEventListener('input', function () { this.style.borderColor = ''; if (this.value.length === 6) pair(this.value); });
+  $('code').addEventListener('input', function () { this.style.borderColor = ''; if (cleanCode(this.value).length === 16) pair(this.value); });
   $('unpair').onclick = unpair;
   $('tabRemote').onclick = function () { tab('remote'); };
   $('tabSearch').onclick = function () { tab('search'); };
