@@ -76,6 +76,10 @@
   .chip { font-size: 14px; padding: 8px 14px; border-radius: 30px; background: var(--panel); color: var(--muted); border: 1px solid var(--panel-2); min-height: 0; font-weight: 600; }
   .chip.on { background: var(--text); color: var(--bg); }
 
+  .filter-row { margin-top: 16px; }
+  .filter-title { display: block; font-size: 13px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--muted); margin-bottom: 8px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .filters .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
   .feedback { margin-top: 18px; padding: 14px 16px; border-radius: 14px; background: var(--panel); font-size: 15px; color: var(--muted); min-height: 50px; }
   .feedback b { color: var(--text); }
   .feedback.ok { color: var(--green); }
@@ -108,12 +112,18 @@
       <button type="submit">Send</button>
     </form>
 
+    <div class="filter-row">
+      <span class="filter-title">Language</span>
+      <div id="filters" class="filters"></div>
+    </div>
+
     <div id="micWrap" class="mic-wrap">
       <button id="mic" class="mic" aria-label="Search by voice">
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/></svg>
       </button>
       <div id="micLabel" class="mic-label">Tap and speak</div>
       <div id="heard" class="heard"></div>
+      <div class="filter-title" style="text-align:center;margin:18px 0 -6px">Speak in</div>
       <div class="langs" id="langs"></div>
     </div>
     <p id="noVoice" class="lead hidden" style="text-align:center;margin-top:22px">Voice isn't available in this browser — tap the search box and use your keyboard's 🎤 dictation key instead.</p>
@@ -141,6 +151,8 @@
   };
 
   var code = '', es = null, lastSent = '', sendTimer = null, lastSendAt = 0, tvSeen = 0;
+  var FILTERS = [['all', 'All'], ['lat', 'Latino'], ['cas', 'Castellano'], ['eng', 'English'], ['sub', 'Subtitulado'], ['oth', 'Other']];
+  var filter = store.get('filter', 'all'), lastFilter = filter;
 
   function topic() { return 'iptv-rmt-' + code; }
   function setStatus(text, cls) { var s = $('status'); s.textContent = text; s.className = 'status' + (cls ? ' ' + cls : ''); }
@@ -190,7 +202,9 @@
       if (!m || m.from !== 'tv') return;
       tvSeen = Date.now();
       setStatus('Connected to TV', 'on');
-      if (m.t === 'ack' && m.q === lastSent) {
+      if (m.t === 'ack' && m.q === lastSent && !m.q && filter !== 'all') {
+        feedback('✓ The TV is showing titles in <b>' + esc(FILTERS.filter(function (f) { return f[0] === filter; })[0][1]) + '</b>', true);
+      } else if (m.t === 'ack' && m.q === lastSent) {
         if (m.n > 0) feedback('✓ TV shows <b>' + m.n + (m.n >= 150 ? '+' : '') + '</b> result' + (m.n === 1 ? '' : 's') + ' for <b>' + esc(m.q) + '</b>', true);
         else if (m.n === 0) feedback('No results on the TV for <b>' + esc(m.q) + '</b> — try other words.');
         else feedback('✓ The TV got <b>' + esc(m.q) + '</b>', true);
@@ -210,13 +224,33 @@
   }
 
   /** go=true: the viewer finished (Send / Enter / voice) → TV jumps to the results */
-  function sendQuery(q, go) {
+  function sendQuery(q, go, force) {
     q = (q || '').trim().replace(/\s+/g, ' ').slice(0, 120);
-    if (!q || (q === lastSent && !go)) return;
-    lastSent = q;
-    feedback('Sending <b>' + esc(q) + '</b>…');
-    send({ t: 'q', q: q, go: !!go });
-    if (go) remember(q);
+    if ((!q && !force) || (q === lastSent && filter === lastFilter && !go && !force)) return;
+    lastSent = q; lastFilter = filter;
+    var label = filter === 'all' ? '' : ' · ' + FILTERS.filter(function (f) { return f[0] === filter; })[0][1];
+    feedback('Sending <b>' + esc(q || 'all titles') + '</b>' + esc(label) + '…');
+    send({ t: 'q', q: q, go: !!go, lang: filter });
+    if (go && q) remember(q);
+  }
+
+  // ─── Language filter (the TV shows only titles in that language) ─
+  function drawFilters() {
+    var box = $('filters');
+    box.innerHTML = '';
+    FILTERS.forEach(function (f) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (f[0] === filter ? ' on' : '');
+      b.textContent = f[1];
+      b.onclick = function () {
+        filter = f[0];
+        store.set('filter', filter);
+        drawFilters();
+        sendQuery($('q').value, false, true);
+      };
+      box.appendChild(b);
+    });
   }
 
   // Live typing: send after a short pause (the relay allows ~1 message / 5 s after a burst)
@@ -313,6 +347,7 @@
   if (SR) { drawLangs(); $('mic').onclick = startVoice; }
   else { $('micWrap').classList.add('hidden'); $('noVoice').classList.remove('hidden'); }
   drawRecent();
+  drawFilters();
 
   var c = readCode();
   if (c) pair(c); else $('code').focus();
