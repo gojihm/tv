@@ -8,7 +8,8 @@ that changes `phone/`, a GitHub Action (`.github/workflows/publish-phone.yml`) c
 to the public repo `gojihm/tv`, served by GitHub Pages at https://gojihm.github.io/tv/.
 Changes made directly in `gojihm/tv` are overwritten.
 
-How it works: phone → [ntfy.sh](https://ntfy.sh) (open-source relay) → TV.
+How it works: phone → public MQTT broker (open-source EMQX, HiveMQ as backup; secure WebSocket via Eclipse Paho) → TV.
+The page is a full remote (D-pad, OK, Back, Home, media, channel, colour and number keys) plus typing and voice.
 The channel name comes from the 6-character code on the TV's Search screen.
 The QR code puts that code in the link's `#fragment`, which is never sent to the web host.
 
@@ -17,5 +18,6 @@ The TV app's `CONFIG.REMOTE.PAGE_URL` (in `js/config.js`) points to that address
 Voice uses the phone browser's own speech recognition (Chrome on Android, Safari on iPhone).
 Where it's missing, the page suggests the keyboard's dictation key.
 
-To self-host the relay instead of ntfy.sh, run ntfy on your own server and change `RELAY`
-in both `js/config.js` and this page.
+To self-host the relay, run an MQTT broker with WebSocket support (Mosquitto, EMQX) and change the
+broker list in both `js/config.js` (`REMOTE.BROKERS`) and `index.html` (`BROKERS`). `relay.js` here must stay
+identical to `js/relay.js` (the tests check it).
